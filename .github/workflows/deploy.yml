@@ -1,9 +1,11 @@
 name: Deploy
 
 # Pushing a v* tag publishes that commit: `git tag v0.1.0 && git push origin v0.1.0`.
+# release.yml tags once a day and starts this workflow on the new tag.
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -14,6 +16,8 @@ concurrency:
 
 jobs:
   ci:
+    # A manual run only deploys when it is started on a v* tag.
+    if: startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/ci.yml
 
   deploy:

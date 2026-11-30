@@ -1,0 +1,38 @@
+name: Dependabot auto-merge
+
+# Turns on GitHub auto-merge for every Dependabot pull request. GitHub then
+# squash-merges it once the checks the ruleset on main requires (CI's lint,
+# format and test) have passed; a failing check leaves the pull request open.
+on: pull_request
+
+permissions: {}
+
+jobs:
+  enable:
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Without required checks there is nothing for auto-merge to wait for and
+      # the pull request would merge at once, before CI has finished.
+      - name: Require status checks on the base branch
+        env:
+          BASE: ${{ github.event.pull_request.base.ref }}
+        run: |
+          set -euo pipefail
+          required="$(gh api "repos/${GH_REPO}/rules/branches/${BASE}" \
+            --jq '[.[] | select(.type == "required_status_checks")] | length')"
+          if [[ "${required}" -eq 0 ]]; then
+            echo "${BASE} has no required status checks, so auto-merge is not safe to enable." >&2
+            exit 1
+          fi
+      - name: Enable auto-merge
+        env:
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "${PR_URL}"
