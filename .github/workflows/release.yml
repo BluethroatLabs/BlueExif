@@ -1,0 +1,84 @@
+name: Release
+
+# Once a day: if main has commits that the latest vX.Y.Z tag does not, run the
+# CI jobs on main, tag it as the next patch version, publish a GitHub Release
+# with generated notes and start deploy.yml on the new tag. A day with nothing
+# new since the last tag produces no release. Minor and major versions are
+# still tagged by hand; the next daily release counts up from that tag.
+on:
+  schedule:
+    - cron: "17 2 * * *" # 02:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      tag: ${{ steps.next.outputs.tag }}
+      previous: ${{ steps.next.outputs.previous }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Work out the next version
+        id: next
+        run: |
+          set -euo pipefail
+          previous="$(git tag --list 'v*' --merged HEAD --sort=-v:refname \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -n 1 || true)"
+          if [[ -z "${previous}" ]]; then
+            echo "No vX.Y.Z tag on main to count up from. Push the first one by hand." >&2
+            exit 1
+          fi
+          new_commits="$(git rev-list --count "${previous}..HEAD")"
+          if [[ "${new_commits}" -eq 0 ]]; then
+            echo "Nothing new since ${previous}; no release today."
+            exit 0
+          fi
+          IFS=. read -r major minor patch <<<"${previous#v}"
+          tag="v${major}.${minor}.$((patch + 1))"
+          if git rev-parse --quiet --verify "refs/tags/${tag}" >/dev/null; then
+            echo "${tag} already exists but is not on main." >&2
+            exit 1
+          fi
+          echo "${new_commits} commit(s) since ${previous}; releasing ${tag}."
+          echo "previous=${previous}" >>"${GITHUB_OUTPUT}"
+          echo "tag=${tag}" >>"${GITHUB_OUTPUT}"
+
+  ci:
+    needs: plan
+    if: needs.plan.outputs.tag != ''
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: [plan, ci]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
+      PREVIOUS: ${{ needs.plan.outputs.previous }}
+    steps:
+      - name: Tag and publish the release
+        run: |
+          set -euo pipefail
+          gh release create "${TAG}" --target "${GITHUB_SHA}" --title "${TAG}" \
+            --generate-notes --notes-start-tag "${PREVIOUS}"
+      # A tag created with the workflow token does not fire deploy.yml's push
+      # trigger, so start it on the tag directly.
+      - name: Start the deploy
+        run: gh workflow run deploy.yml --ref "${TAG}"

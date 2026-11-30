@@ -168,6 +168,13 @@ Pushing a `v*` tag deploys that commit (`.github/workflows/deploy.yml`):
 git tag v0.1.0 && git push origin v0.1.0
 ```
 
+`.github/workflows/release.yml` does this once a day: when `main` has commits
+the latest `vX.Y.Z` tag does not, it runs CI, tags the next patch version,
+publishes a GitHub Release and starts the deploy on that tag. Dependabot pull
+requests merge themselves once CI passes
+(`.github/workflows/dependabot-auto-merge.yml`), so dependency updates ship this
+way without a manual step. Tag minor and major versions by hand.
+
 The tag must point at a commit on `main`. The workflow re-runs the CI jobs, then
 uploads over OIDC from the `production` environment with
 `DEPLOY_FRONT_DOOR=false`. The CI identity (`github-blueexif`) can run
